@@ -88,8 +88,14 @@ public sealed class Settings
         }
     }
 
+    /// <summary>Variável de ambiente que substitui a chave salva (útil no modo linha de comando e em agendamentos).</summary>
+    public const string VariavelChaveApi = "VALIDADORRA_CHAVE_API";
+
     public string LerChaveApi()
     {
+        string? doAmbiente = Environment.GetEnvironmentVariable(VariavelChaveApi);
+        if (!string.IsNullOrWhiteSpace(doAmbiente))
+            return doAmbiente.Trim();
         if (string.IsNullOrEmpty(ChaveApiCifrada))
             return "";
         try
@@ -125,6 +131,9 @@ public sealed class CacheStore
     {
         public int GameId { get; set; }
         public string Titulo { get; set; } = "";
+        /// <summary>-1 = ainda não consultado (cache antigo ou sem chave da Web API).</summary>
+        public int Conquistas { get; set; } = -1;
+        public string Icone { get; set; } = "";
         public DateTime ConsultadoEm { get; set; }
     }
 
@@ -206,11 +215,18 @@ public sealed class CacheStore
         return false;
     }
 
-    public void GuardarConsulta(string hash, int gameId, string titulo)
+    public void GuardarConsulta(string hash, int gameId, InfoJogoRa? info)
     {
         lock (_lock)
         {
-            _dados.Consultas[hash] = new ConsultaCacheItem { GameId = gameId, Titulo = titulo, ConsultadoEm = DateTime.UtcNow };
+            _dados.Consultas[hash] = new ConsultaCacheItem
+            {
+                GameId = gameId,
+                Titulo = info?.Titulo ?? "",
+                Conquistas = info?.Conquistas ?? -1,
+                Icone = info?.Icone ?? "",
+                ConsultadoEm = DateTime.UtcNow,
+            };
             _sujo = true;
         }
     }

@@ -11,6 +11,14 @@
 #
 # - Em todo push/PR que mexe no ValidadorRA: gera o .exe como artefato do workflow.
 # - Ao criar uma tag "validador-v*" (ex.: validador-v1.0.0): publica uma Release com o .exe.
+# - Gera também o pacote MSIX para enviar à Microsoft Store (a Loja assina o pacote).
+# - Assinatura do .exe pela SignPath Foundation (só em tags), ligada quando a variável
+#   SIGNPATH_ORGANIZATION_ID e o segredo SIGNPATH_API_TOKEN existirem no repositório.
+#
+# Variáveis do repositório (Settings > Secrets and variables > Actions > Variables):
+#   MSIX_IDENTITY_NAME, MSIX_PUBLISHER, MSIX_PUBLISHER_DISPLAY_NAME  (Partner Center > Identidade do produto)
+#   SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG                    (painel da SignPath)
+# Segredo: SIGNPATH_API_TOKEN
 
 name: Validador RA
 
@@ -76,7 +84,8 @@ jobs:
         id: versao
         shell: pwsh
         run: |
-          $v = "1.0.0"
+          # fora de tag, usa a versão do .csproj
+          $v = ([xml](Get-Content ValidadorRA/src/ValidadorRA/ValidadorRA.csproj -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ("${{ github.ref }}" -like "refs/tags/validador-v*") { $v = "${{ github.ref_name }}".Substring(11) }
           "valor=$v" >> $env:GITHUB_OUTPUT
 
@@ -92,11 +101,82 @@ jobs:
           $exe = Get-Item publish/ValidadorRA.exe
           "{0:N1} MB" -f ($exe.Length / 1MB)
           if ($exe.Length -lt 10MB) { throw "Executável pequeno demais: a publicação falhou." }
+          # o .exe é de janela: Start-Process -Wait garante esperar o fim e ler o código de saída
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--versao' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "O modo linha de comando não respondeu (código $($p.ExitCode))." }
+
+      # ---------------------------------------------------------------- assinatura (SignPath Foundation)
+      - name: Enviar o .exe para assinatura
+        id: exe-sem-assinatura
+        if: vars.SIGNPATH_ORGANIZATION_ID != '' && startsWith(github.ref, 'refs/tags/validador-v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ValidadorRA-sem-assinatura
+          path: publish/ValidadorRA.exe
+          if-no-files-found: error
+
+      - name: Assinar com SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != '' && startsWith(github.ref, 'refs/tags/validador-v')
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ValidadorRA' }}
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.exe-sem-assinatura.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: publish-assinado
+
+      - name: Usar o .exe assinado
+        if: vars.SIGNPATH_ORGANIZATION_ID != '' && startsWith(github.ref, 'refs/tags/validador-v')
+        shell: pwsh
+        run: |
+          Copy-Item publish-assinado/ValidadorRA.exe publish/ValidadorRA.exe -Force
+          $assinatura = Get-AuthenticodeSignature publish/ValidadorRA.exe
+          "Assinatura: $($assinatura.Status) · $($assinatura.SignerCertificate.Subject)"
+          if ($assinatura.Status -ne 'Valid') { throw "O .exe voltou sem assinatura válida." }
+
+      # ---------------------------------------------------------------- Microsoft Store
+      - name: Pacote MSIX (Microsoft Store)
+        shell: pwsh
+        env:
+          MSIX_NOME: ${{ vars.MSIX_IDENTITY_NAME || 'CTRL3.ValidadorRA' }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=CTRL3' }}
+          MSIX_PUBLISHER_NOME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'CTRL+3' }}
+        run: |
+          # a Loja exige versão com 4 partes e a última igual a 0 (ex.: 1.2.0.0)
+          $partes = @("${{ steps.versao.outputs.valor }}".Split('-')[0].Split('.') | ForEach-Object { [int]$_ })
+          while ($partes.Count -lt 3) { $partes += 0 }
+          $versaoMsix = "{0}.{1}.{2}.0" -f $partes[0], $partes[1], $partes[2]
+
+          $pasta = "msix-staging"
+          New-Item -ItemType Directory -Force "$pasta/Assets" | Out-Null
+          Copy-Item publish/ValidadorRA.exe $pasta/
+          Copy-Item ValidadorRA/msix/Assets/* "$pasta/Assets/"
+          $esc = { param($t) [System.Security.SecurityElement]::Escape($t) }
+          $manifesto = Get-Content ValidadorRA/msix/AppxManifest.xml -Raw
+          $manifesto = $manifesto.Replace('__NOME__', (& $esc $env:MSIX_NOME))
+          $manifesto = $manifesto.Replace('__PUBLISHER_NOME__', (& $esc $env:MSIX_PUBLISHER_NOME))
+          $manifesto = $manifesto.Replace('__PUBLISHER__', (& $esc $env:MSIX_PUBLISHER))
+          $manifesto = $manifesto.Replace('__VERSAO__', $versaoMsix)
+          Set-Content "$pasta/AppxManifest.xml" $manifesto -Encoding utf8
+
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx) { throw "makeappx.exe não encontrado (Windows SDK)." }
+          & $makeappx.FullName pack /d $pasta /p "publish/ValidadorRA-$versaoMsix-x64.msix" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx falhou." }
 
       - uses: actions/upload-artifact@v4
         with:
           name: ValidadorRA-win-x64
           path: publish/ValidadorRA.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ValidadorRA-msix-loja
+          path: publish/*.msix
           if-no-files-found: error
 
       - name: Criar Release
@@ -108,4 +188,5 @@ jobs:
           body: |
             Validador RA ${{ steps.versao.outputs.valor }} para Windows 10/11 (64 bits).
             Baixe o `ValidadorRA.exe` e execute: não precisa instalar o .NET nem o RAHasher.
+            Também roda em linha de comando: `ValidadorRA.exe --ajuda`.
             Desenvolvido por Amaro Netto · CTRL+3. Software livre sob GPL-3.0.

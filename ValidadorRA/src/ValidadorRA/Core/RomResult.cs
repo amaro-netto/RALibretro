@@ -35,6 +35,10 @@ public sealed class RomResult
     public string Hash { get; set; } = "";
     public int GameId { get; set; }
     public string Titulo { get; set; } = "";
+    /// <summary>Número de conquistas oficiais (-1 = desconhecido).</summary>
+    public int Conquistas { get; set; } = -1;
+    /// <summary>Caminho do ícone no RA (ex.: /Images/012345.png).</summary>
+    public string Icone { get; set; } = "";
     public StatusRom Status { get; set; } = StatusRom.NaFila;
     public string Detalhe { get; set; } = "";
 

@@ -15,6 +15,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using ValidadorRA.Core;
+using ValidadorRA.Core.Biblioteca;
 
 namespace ValidadorRA.UI;
 
@@ -24,6 +25,9 @@ public sealed class MainForm : Form
     private readonly CacheStore _cache;
     private readonly RetroAchievementsClient _ra;
     private readonly HashService _hasher;
+    private readonly IconesUi _icones;
+    private BancoDados? _catalogo;
+    private readonly object _lockCatalogo = new();
     private readonly Validador _validador;
 
     private readonly List<RomResult> _itens = new();
@@ -67,7 +71,14 @@ public sealed class MainForm : Form
         string? apiBase = Environment.GetEnvironmentVariable("VALIDADORRA_API_BASE");
         _ra = string.IsNullOrWhiteSpace(apiBase) ? new RetroAchievementsClient(Versao) : new RetroAchievementsClient(Versao, apiBase);
         _hasher = new HashService(cache);
-        _validador = new Validador(_hasher, _ra, cache);
+        _validador = new Validador(_hasher, _ra, cache) { CatalogoLocal = InfoDoCatalogo };
+        _icones = new IconesUi(new IconeService(_ra), this);
+        _icones.Carregado += icone =>
+        {
+            foreach (var (r, linha) in _linhas)
+                if (string.Equals(r.Icone, icone, StringComparison.OrdinalIgnoreCase))
+                    linha.Cells["Icone"].Value = _icones.Obter(icone);
+        };
         _validador.Atualizado += r => NaUi(() => AtualizarLinha(r));
         _validador.Concluido += _ => NaUi(ItemConcluido);
 
@@ -326,11 +337,21 @@ public sealed class MainForm : Form
 
         typeof(DataGridView).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(g, true);
 
+        var colIcone = new DataGridViewImageColumn
+        {
+            Name = "Icone", HeaderText = "", Width = IconesUi.Tamanho + 10, AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+            ImageLayout = DataGridViewImageCellLayout.Normal, SortMode = DataGridViewColumnSortMode.NotSortable, Resizable = DataGridViewTriState.False,
+        };
+        colIcone.DefaultCellStyle.NullValue = null;
+        colIcone.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        _grid.Columns.Add(colIcone);
         AdicionarColuna("Status", "STATUS", 16, Theme.Texto(9f, FontStyle.Bold));
         AdicionarColuna("Arquivo", "ARQUIVO", 32, null);
         AdicionarColuna("Console", "CONSOLE", 8, null);
         AdicionarColuna("GameId", "GAME ID", 8, null);
         AdicionarColuna("Titulo", "TÍTULO (RA)", 18, null);
+        AdicionarColuna("Conquistas", "CONQ.", 6, null);
+        _grid.Columns["Conquistas"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
         AdicionarColuna("Hash", "HASH (RETROACHIEVEMENTS)", 24, Theme.Mono(9f));
 
         var menu = new ContextMenuStrip { BackColor = Theme.Superficie2, ForeColor = Theme.BrancoSuave, ShowImageMargin = false };
@@ -692,6 +713,10 @@ public sealed class MainForm : Form
         linha.Cells["Console"].Value = Consoles.NomeCurto(r.ConsoleId);
         linha.Cells["GameId"].Value = r.GameId > 0 ? r.GameId.ToString() : "-";
         linha.Cells["Titulo"].Value = r.Titulo;
+        linha.Cells["Conquistas"].Value = r.Conquistas >= 0 ? r.Conquistas.ToString() : "-";
+        linha.Cells["Icone"].Value = _icones.Obter(r.Icone);
+        linha.Cells["Conquistas"].ToolTipText = r.Conquistas < 0 && r.GameId > 0
+            ? "Configure a chave da Web API para ver as conquistas e o ícone" : "";
         linha.Cells["Hash"].Value = r.TemHashValido ? r.Hash : "-";
 
         linha.Cells["Status"].Style.ForeColor = Theme.CorStatus(r.Status);
@@ -811,6 +836,21 @@ public sealed class MainForm : Form
             Clipboard.SetText(string.Join(Environment.NewLine, linhas));
     }
 
+    /// <summary>Usa o catálogo da Biblioteca (se já foi baixado) para não consultar a internet.</summary>
+    private InfoJogoRa? InfoDoCatalogo(int gameId)
+    {
+        if (_catalogo == null)
+        {
+            string arquivo = AppPaths.Arquivo("biblioteca.db");
+            if (!File.Exists(arquivo))
+                return null;
+            lock (_lockCatalogo)
+                _catalogo ??= new BancoDados(arquivo);
+        }
+        var j = _catalogo.Jogo(gameId);
+        return j == null ? null : new InfoJogoRa(j.Titulo, j.Conquistas, j.Icone);
+    }
+
     private void AbrirPagina()
     {
         if (Atual is { GameId: > 0 } r)
@@ -917,6 +957,8 @@ public sealed class MainForm : Form
         if (disposing)
         {
             _ra.Dispose();
+            _icones.Dispose();
+            _catalogo?.Dispose();
             _timerCopiado.Dispose();
             _cts?.Dispose();
         }

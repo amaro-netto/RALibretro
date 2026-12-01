@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  @project Validador RA (Validador de ROMs para RetroAchievements)
+  @module Manifesto do pacote MSIX (Microsoft Store)
+  @author amaro-netto / Amaro Amarante da Silva Netto
+  @company CTRL+3 · ctrl3.com.br (desenvolvedor da empresa)
+  @contact contato@amaronetto.com.br
+  @date 01/12/2026
+  Distribuído sob a GNU GPL v3. Ficam resguardados os direitos morais do autor
+  original, sendo vedada a remoção deste aviso de autoria (Lei 9.609/1998).
+
+  Os marcadores __...__ são trocados pelo workflow com os dados da reserva do
+  nome na Partner Center (variáveis MSIX_IDENTITY_NAME, MSIX_PUBLISHER e
+  MSIX_PUBLISHER_DISPLAY_NAME do repositório).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop rescap">
+
+  <Identity Name="__NOME__" Publisher="__PUBLISHER__" Version="__VERSAO__" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Validador RA</DisplayName>
+    <PublisherDisplayName>__PUBLISHER_NOME__</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Valida ROMs e ISOs para o RetroAchievements e analisa a biblioteca do Batocera.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="pt-BR" />
+  </Resources>
+
+  <Applications>
+    <Application Id="ValidadorRA" Executable="ValidadorRA.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Validador RA"
+        Description="Validador de ROMs para RetroAchievements · Amaro Netto · CTRL+3"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- permite chamar ValidadorRA no terminal (modo linha de comando) quando instalado pela Loja -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="ValidadorRA.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="ValidadorRA.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

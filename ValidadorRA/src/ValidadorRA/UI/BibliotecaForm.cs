@@ -26,6 +26,8 @@ public sealed class BibliotecaForm : Form
     private readonly string _versao;
     private readonly BancoDados _db;
     private readonly BibliotecaService _servico;
+    private readonly IconesUi _icones;
+    private readonly Dictionary<int, string> _iconePorJogo = new();
 
     private List<ArquivoRegistro> _itens = new();
     private CancellationTokenSource? _cts;
@@ -57,6 +59,8 @@ public sealed class BibliotecaForm : Form
         _versao = versao;
         _db = BancoDados.AbrirPadrao();
         _servico = new BibliotecaService(_db, hasher, ra);
+        _icones = new IconesUi(new IconeService(ra), this);
+        _icones.Carregado += _ => _grid.InvalidateColumn(0);
 
         Text = "Biblioteca · Validador RA";
         Icon = Theme.IconeApp();
@@ -233,6 +237,14 @@ public sealed class BibliotecaForm : Form
 
         // modo virtual: aguenta dezenas de milhares de ROMs sem travar
         g.VirtualMode = true;
+        var colIcone = new DataGridViewImageColumn
+        {
+            Name = "Icone", HeaderText = "", Width = IconesUi.Tamanho + 10, AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+            SortMode = DataGridViewColumnSortMode.NotSortable, Resizable = DataGridViewTriState.False,
+        };
+        colIcone.DefaultCellStyle.NullValue = null;
+        colIcone.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        g.Columns.Add(colIcone);
         Coluna("Situacao", "SITUAÇÃO", 15, Theme.Texto(9f, FontStyle.Bold));
         Coluna("Console", "CONSOLE", 7, null);
         Coluna("Arquivo", "ARQUIVO", 34, null);
@@ -325,18 +337,19 @@ public sealed class BibliotecaForm : Form
             var a = _visiveis[e.RowIndex];
             e.Value = _grid.Columns[e.ColumnIndex].Name switch
             {
+                "Icone" => _icones.Obter(IconeDoJogo(a.GameId > 0 ? a.GameId : a.SugestaoGameId)),
                 "Situacao" => BibliotecaService.Rotulo(a.Situacao),
                 "Console" => Consoles.NomeCurto(a.ConsoleId),
                 "Arquivo" => a.Arquivo,
                 "Jogo" => a.GameId > 0 ? a.Titulo : a.SugestaoGameId > 0 ? a.SugestaoTitulo + "  (pelo nome)" : "-",
                 "Conquistas" => a.Conquistas > 0 ? a.Conquistas.ToString() : "-",
                 "Hash" => string.IsNullOrEmpty(a.Hash) ? "-" : a.Hash,
-                _ => "",
+                _ => (object)"",
             };
         };
         _grid.CellFormatting += (_, e) =>
         {
-            if (e.RowIndex >= 0 && e.RowIndex < _visiveis.Count && e.ColumnIndex == 0 && e.CellStyle != null)
+            if (e.RowIndex >= 0 && e.RowIndex < _visiveis.Count && _grid.Columns[e.ColumnIndex].Name == "Situacao" && e.CellStyle != null)
                 e.CellStyle.ForeColor = CorSituacao(_visiveis[e.RowIndex].Situacao);
         };
         _grid.SelectionChanged += async (_, _) => await MostrarDetalhe();
@@ -372,6 +385,7 @@ public sealed class BibliotecaForm : Form
             return;
         try
         {
+            _iconePorJogo.Clear();
             _itens = _db.ArquivosSob(raiz).Values.ToList();
         }
         catch (Exception ex)
@@ -437,6 +451,7 @@ public sealed class BibliotecaForm : Form
         try
         {
             var resumo = await _servico.VarrerAsync(raiz, _cfg, forcarCatalogo, progresso, _cts.Token);
+            _iconePorJogo.Clear();
             _itens = _db.ArquivosSob(raiz).Values.ToList();
             AplicarFiltro();
             AtualizarTextoCatalogo();
@@ -580,18 +595,13 @@ public sealed class BibliotecaForm : Form
         try
         {
             // busca os arquivos aceitos de cada jogo com hash errado (fica em cache por 30 dias)
-            var jogos = _itens.Where(i => i.Situacao == Situacao.HashErrado).Select(i => i.SugestaoGameId).Distinct().ToList();
-            var aceitos = new Dictionary<int, List<HashRa>>();
-            string chave = _cfg.LerChaveApi();
-            for (int i = 0; i < jogos.Count; i++)
+            var progresso = new Progress<ProgressoBiblioteca>(p =>
             {
-                DefinirStatus($"Buscando os arquivos aceitos [{i + 1}/{jogos.Count}]...", Theme.Turquesa);
-                _progresso.Maximum = Math.Max(1, jogos.Count);
-                _progresso.Value = i + 1;
-                try { aceitos[jogos[i]] = await _servico.HashesAceitosAsync(jogos[i], chave, _cts.Token); }
-                catch (OperationCanceledException) { throw; }
-                catch { /* segue sem a lista deste jogo */ }
-            }
+                DefinirStatus($"{p.Fase} [{p.Atual}/{p.Total}]...", Theme.Turquesa);
+                _progresso.Maximum = Math.Max(1, p.Total);
+                _progresso.Value = Math.Min(p.Atual, _progresso.Maximum);
+            });
+            var aceitos = await _servico.HashesAceitosDosErradosAsync(_itens, _cfg.LerChaveApi(), progresso, _cts.Token);
 
             if (html)
                 RelatorioBiblioteca.ExportarHtml(sfd.FileName, _txtRaiz.Text.Trim(), _itens, aceitos, _db.MudancasRecentes(200), _versao);
@@ -701,11 +711,22 @@ public sealed class BibliotecaForm : Form
         _lblStatus.ForeColor = cor;
     }
 
+    /// <summary>Ícone do jogo pelo catálogo local (guardado em memória para o redesenho da tabela).</summary>
+    private string IconeDoJogo(int gameId)
+    {
+        if (gameId <= 0)
+            return "";
+        if (!_iconePorJogo.TryGetValue(gameId, out var icone))
+            _iconePorJogo[gameId] = icone = _db.Jogo(gameId)?.Icone ?? "";
+        return icone;
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _cts?.Dispose();
+            _icones.Dispose();
             _db.Dispose();
         }
         base.Dispose(disposing);

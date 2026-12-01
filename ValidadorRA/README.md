@@ -43,7 +43,8 @@
 11. 👥 [Equipe do Projeto](#-equipe-do-projeto)
 12. ✅ [Conclusão](#-conclusão)
 13. 📸 [Prévia do Projeto](#-prévia-do-projeto)
-14. ⚖️ [Autoria e Direitos de Uso](#️-autoria-e-direitos-de-uso)
+14. 🔏 [Assinatura de Código e Distribuição](#-assinatura-de-código-e-distribuição)
+15. ⚖️ [Autoria e Direitos de Uso](#️-autoria-e-direitos-de-uso)
 
 <p>&nbsp;</p>
 
@@ -95,7 +96,9 @@ graph LR
 | Ponte nativa | `ValidadorRA/native/rahash_api.cpp` | API C exportada pela `rahash.dll` |
 | Build nativo | MinGW-w64 + `make` | Gera a `rahash.dll` (estática, sem dependências) |
 | Publicação | `dotnet publish` single-file | Um `.exe` x64 auto-contido e comprimido |
-| CI | GitHub Actions | Compila e publica o `.exe` a cada versão |
+| Banco local | SQLite (Microsoft.Data.Sqlite) | Biblioteca: catálogo, ROMs varridas e histórico |
+| Compactados | SharpCompress (MIT) | Leitura de `.7z` e `.zip` |
+| CI | GitHub Actions | Compila, assina (SignPath) e publica o `.exe`; gera o `.msix` da Loja |
 
 <p>&nbsp;</p>
 
@@ -105,18 +108,25 @@ graph LR
 ValidadorRA/
 ├── README.md                     # 📘 este documento
 ├── AUTHORS.md                    # ⚖️ autoria e créditos
+├── PRIVACIDADE.md                # 🔒 política de privacidade (também para a Loja)
+├── msix/
+│   ├── AppxManifest.xml          # 🏪 manifesto do pacote da Microsoft Store
+│   └── Assets/                   # 🖼️ logos do pacote
 ├── native/
 │   ├── Makefile                  # 🛠️ build da rahash.dll (TARGET=win64) e da .so de teste
 │   ├── rahash_api.h              # 🔌 API C exportada
 │   └── rahash_api.cpp            # 🧮 hash por arquivo/memória com rcheevos + CHD
 └── src/ValidadorRA/
     ├── ValidadorRA.csproj        # 📦 publicação em arquivo único
-    ├── Program.cs                # 🚪 ponto de entrada e log de erros
+    ├── Program.cs                # 🚪 ponto de entrada (janela ou linha de comando) e log de erros
+    ├── Cli/
+    │   └── LinhaDeComando.cs     # ⌨️ modo linha de comando (--pasta, --csv, --biblioteca)
     ├── assets/                   # 🎨 ícone do app e logo do autor
     ├── Core/
     │   ├── Consoles.cs           # 🎮 consoles (IDs do rcheevos) e extensões
     │   ├── NativeHasher.cs       # 🔗 P/Invoke da rahash.dll
-    │   ├── HashService.cs        # 🧮 hash com .zip e cache
+    │   ├── HashService.cs        # 🧮 hash com .zip/.7z e cache
+    │   ├── IconeService.cs       # 🖼️ ícones dos jogos (baixa uma vez)
     │   ├── RomScanner.cs         # 📂 varredura (ignora trilhas de .cue/.gdi/.m3u)
     │   ├── RetroAchievementsClient.cs # 🌐 consultas HTTPS com novas tentativas
     │   ├── Validador.cs          # ⚙️ orquestra fila de hash + consultas paralelas
@@ -133,6 +143,7 @@ ValidadorRA/
         ├── Theme.cs              # 🎨 identidade visual CTRL+3
         ├── MainForm.cs           # 🖥️ janela principal
         ├── BibliotecaForm.cs     # 📚 biblioteca do Batocera
+        ├── IconesUi.cs           # 🖼️ ícones nas tabelas
         ├── SettingsForm.cs       # ⚙️ configurações
         └── AboutForm.cs          # 👤 sobre, autoria e licença
 .github/workflows/validador-ra.yml # 🤖 build do .exe e Release por tag
@@ -162,10 +173,10 @@ sequenceDiagram
 ### **Detalhamento**
 
 1. **Varredura:** junta os arquivos das pastas (com ou sem subpastas) e descarta os que já são referenciados por `.cue`, `.gdi`, `.ccd` ou `.m3u`, evitando duplicatas.
-2. **Hash:** cada arquivo vai para a `rahash.dll`. Em `.zip`, o conteúdo é extraído na memória (exceto Arcade, que usa o `.zip` inteiro). Com "Detectar automaticamente", todos os consoles possíveis são tentados.
+2. **Hash:** cada arquivo vai para a `rahash.dll`. Em `.zip` e `.7z`, a ROM é lida na memória; discos grandes e conjuntos `.cue` + `.bin` vão para uma pasta temporária que é apagada no final (Arcade usa o arquivo compactado inteiro). Com "Detectar automaticamente", todos os consoles possíveis são tentados.
 3. **Consulta:** cada hash é enviado ao RetroAchievements. Se um arquivo gerar mais de um hash possível, vale o primeiro reconhecido.
 4. **Resultado:** **COMPATÍVEL** (tem Game ID), **INCOMPATÍVEL** (hash desconhecido), **SEM REDE** (hash ok, consulta falhou), **HASH OK (OFFLINE)** ou **ERRO**.
-5. **Relatório:** exporta CSV com `Status;Arquivo;GameID;Hash;Console;Titulo;Caminho`.
+5. **Relatório:** exporta CSV com `Status;Arquivo;GameID;Hash;Console;Titulo;Caminho;Conquistas`.
 
 <p>&nbsp;</p>
 
@@ -173,14 +184,14 @@ sequenceDiagram
 
 ### **1. 🎮 Verificação**
 * Arquivos soltos, pastas inteiras (com subpastas) ou arrastar e soltar.
-* Soltar uma pasta sobre o ícone do `.exe` (ou passar caminhos na linha de comando) já inicia a verificação.
+* Soltar uma pasta sobre o ícone do `.exe` já inicia a verificação.
 * 45 consoles na lista, com detecção automática.
-* `.zip` suportado; `.7z` avisa para extrair.
+* `.zip` e `.7z` suportados, inclusive `.cue` + `.bin` compactados juntos.
 
 ### **2. 🌐 Online e offline**
 * Consultas simultâneas configuráveis e novas tentativas automáticas.
 * Modo offline gera só os hashes; "Validar CSV" consulta depois.
-* Título do jogo quando a chave da Web API estiver configurada.
+* Com a chave da Web API: **ícone do jogo**, título e **número de conquistas** na tabela. Se a Biblioteca já baixou o catálogo do console, esses dados vêm dele, sem consultar a internet.
 
 ### **3. 🧰 Produtividade**
 * Filtro por status e busca por nome, hash ou título.
@@ -205,6 +216,37 @@ sequenceDiagram
 * **Mudanças recentes:** mostra o que mudou desde a última varredura (ROM nova, removida, jogo que ganhou conquistas, dump corrigido).
 * Relatório em **HTML** (página única, abre em qualquer navegador) e **CSV**, com os hashes aceitos para cada ROM errada.
 
+### **5. ⌨️ Linha de comando**
+
+Com qualquer opção começando por `--`, o programa roda sem abrir a janela (bom para `.bat`, PowerShell e Agendador de Tarefas).
+
+```bash
+# validar uma pasta e salvar o CSV
+ValidadorRA.exe --pasta "D:\ROMs\PS2" --console PS2 --subpastas --csv relatorio.csv
+
+# só gerar os hashes (sem internet)
+ValidadorRA.exe --pasta "D:\ROMs" --offline --csv hashes.csv
+
+# biblioteca do Batocera com relatório HTML
+ValidadorRA.exe --biblioteca "\\BATOCERA\share\roms" --html biblioteca.html --csv biblioteca.csv
+
+# todas as opções
+ValidadorRA.exe --ajuda
+```
+
+| Código de saída | Significado |
+| :---: | :--- |
+| `0` | Tudo certo |
+| `1` | Terminou, mas há ROMs incompatíveis, com hash errado ou com erro |
+| `2` | Parâmetros inválidos |
+| `3` | Falha inesperada |
+| `130` | Cancelado (Ctrl+C) |
+
+* A saída padrão tem uma linha por arquivo, separada por tabulação; progresso e resumo vão para a saída de erro.
+* O `.exe` é um programa de janela. Para o Prompt de Comando esperar o fim, use `start "" /b /wait ValidadorRA.exe ...`. No PowerShell, termine com `| Out-Host`.
+* Em agendamentos, a chave da Web API pode vir da variável `VALIDADORRA_CHAVE_API`.
+* Instalado pela Microsoft Store, o comando `ValidadorRA` fica disponível direto no terminal.
+
 <p>&nbsp;</p>
 
 ## 📡 **Integração com o RetroAchievements**
@@ -212,7 +254,8 @@ sequenceDiagram
 | Recurso | Interface | Uso no sistema |
 | :--- | :--- | :--- |
 | Identificação do jogo | `GET /dorequest.php?r=gameid&m=<md5>` | Descobre o Game ID do hash (sem login) |
-| Dados do jogo | `GET /API/API_GetGame.php?i=<id>&y=<chave>` | Título do jogo (opcional) |
+| Dados do jogo | `GET /API/API_GetGameExtended.php?i=<id>&f=3&y=<chave>` | Título, número de conquistas e ícone (opcional) |
+| Ícone do jogo | `GET https://media.retroachievements.org/Images/<id>.png` | Ícone na tabela (guardado na pasta `icones`) |
 | Catálogo do console | `GET /API/API_GetGameList.php?i=<console>&h=1&f=0&y=<chave>` | Biblioteca: todos os jogos, hashes e conquistas (guardado por 7 dias) |
 | Arquivos aceitos | `GET /API/API_GetGameHashes.php?i=<id>&y=<chave>` | Biblioteca: nome e MD5 dos dumps aceitos (guardado por 30 dias) |
 | Página do jogo | `https://retroachievements.org/game/<id>` | Botão "Abrir página do jogo" |
@@ -234,10 +277,9 @@ sequenceDiagram
 ### **Instalação**
 
 ```bash
-# 1. Baixe o ValidadorRA.exe em Releases (ou nos artefatos do workflow "Validador RA")
-# 2. Coloque em qualquer pasta e dê dois cliques
-#    (o Windows pode mostrar "O Windows protegeu o computador": clique em "Mais informações" > "Executar assim mesmo")
-# 3. Arraste uma pasta de ROMs para a janela: a tabela começa a se preencher
+# Opção 1 (recomendada): instale pela Microsoft Store, sem nenhum aviso do Windows
+# Opção 2: baixe o ValidadorRA.exe em Releases (assinado digitalmente), coloque em qualquer pasta e dê dois cliques
+# Depois: arraste uma pasta de ROMs para a janela e a tabela começa a se preencher
 ```
 
 Para compilar a partir do código:
@@ -261,13 +303,14 @@ dotnet publish ValidadorRA/src/ValidadorRA/ValidadorRA.csproj -c Release -o Vali
 | `make -C ValidadorRA/native` | Compila a `librahash.so` para testes no Linux |
 | `make -C ValidadorRA/native clean` | Apaga os objetos compilados |
 | `dotnet publish ValidadorRA/src/ValidadorRA -c Release -o ValidadorRA/publish` | Gera o `.exe` único |
-| `git tag validador-v1.0.0 && git push origin validador-v1.0.0` | Publica uma Release com o `.exe` |
+| `git tag validador-v1.2.0 && git push origin validador-v1.2.0` | Publica uma Release com o `.exe` (assinado, se a SignPath estiver configurada) e gera o `.msix` da Loja |
 
 ### **Variáveis de Ambiente**
 
 | Variável | Descrição | Obrigatória |
 | :--- | :--- | :---: |
 | `VALIDADORRA_API_BASE` | Endereço alternativo da API (só para testes com servidor simulado) | — |
+| `VALIDADORRA_CHAVE_API` | Chave da Web API (substitui a salva em Configurações; útil em agendamentos) | — |
 
 ### **Modo portátil**
 
@@ -282,6 +325,7 @@ Crie um arquivo vazio `portable.txt` ao lado do `ValidadorRA.exe`: configuraçõ
 | Dados enviados | Só o hash MD5 de cada arquivo (e a chave da Web API, se configurada) para `retroachievements.org` |
 | Arquivos | Nenhuma ROM é enviada ou alterada; leitura somente |
 | Chave da Web API | Guardada cifrada com DPAPI (só o seu usuário do Windows consegue ler) |
+| Política de privacidade | [PRIVACIDADE.md](PRIVACIDADE.md) (também usada na página da Microsoft Store) |
 | Conexão | HTTPS, identificação `ValidadorRA/<versão>` no User-Agent |
 | Erros | Registrados localmente em `erros.log` na pasta de dados |
 | Biblioteca | `biblioteca.db` (SQLite) fica só no seu computador, na pasta de dados; o Batocera só é lido |
@@ -297,7 +341,9 @@ Crie um arquivo vazio `portable.txt` ao lado do `ValidadorRA.exe`: configuraçõ
 | "INCOMPATÍVEL" num jogo conhecido | Dump diferente do aceito pelo RA | Compare o hash na página "Supported Game Files" do jogo |
 | "Formato não reconhecido" | Console errado ou extensão não suportada | Use "Detectar automaticamente" ou escolha o console certo |
 | `.chd` com acento no caminho falha | libchdr só abre caminhos ANSI | Renomeie a pasta sem acentos (o app tenta o nome curto 8.3 antes) |
-| `.7z` dá erro | Formato não suportado pelo hash | Extraia ou recompacte em `.zip` |
+| `.7z` dá erro | Arquivo corrompido ou protegido por senha | Teste o arquivo no 7-Zip; arquivos com senha não são suportados |
+| "O Windows protegeu o computador" | `.exe` sem assinatura (versões antigas ou compiladas por você) | Instale pela Microsoft Store ou baixe o `.exe` assinado da Release. Se quiser rodar mesmo assim: "Mais informações" > "Executar assim mesmo" |
+| Linha de comando não mostra nada | O `.exe` é de janela e o terminal não esperou | Use `start "" /b /wait ValidadorRA.exe ...` ou, no PowerShell, `... | Out-Host` |
 | `\\BATOCERA` não abre | Batocera desligado, rede diferente ou nome não resolvido | Use o IP: `\\192.168.x.x\share\roms` (o IP aparece em Menu > Configurações de rede no Batocera) |
 | Tudo "SEM CATÁLOGO" na Biblioteca | Chave da Web API ausente ou recusada | Configure a chave em Configurações e clique em "Atualizar catálogo agora" |
 | ROM "HASH ERRADO" sem arquivos aceitos listados | Lista de dumps ainda não baixada | Selecione a linha com internet: o painel busca os arquivos aceitos |
@@ -306,10 +352,12 @@ Crie um arquivo vazio `portable.txt` ao lado do `ValidadorRA.exe`: configuraçõ
 
 ## 🧭 **Próximos Passos**
 
-- [ ] Modo linha de comando (`ValidadorRA.exe --pasta ... --csv ...`) para automação
-- [ ] Ícone do jogo e número de conquistas na tabela (via Web API)
-- [ ] Suporte a `.7z`
-- [ ] Assinatura digital do executável
+- [x] Modo linha de comando (`ValidadorRA.exe --pasta ... --csv ...`) para automação
+- [x] Ícone do jogo e número de conquistas na tabela (via Web API)
+- [x] Suporte a `.7z`
+- [x] Assinatura digital do executável (SignPath Foundation) e pacote para a Microsoft Store
+- [ ] Ícones também no relatório HTML da Biblioteca
+- [ ] Versão em inglês
 
 <p>&nbsp;</p>
 
@@ -340,6 +388,24 @@ O Validador RA leva o mesmo objetivo para um aplicativo de verdade: o hash vem d
 | ![Janela principal do Validador RA](docs/img/validador-ra.png) |
 -->
 *Captura da janela principal: em breve.*
+
+<p>&nbsp;</p>
+
+## 🔏 **Assinatura de Código e Distribuição**
+
+| Canal | Como é assinado |
+| :--- | :--- |
+| Microsoft Store | Pacote MSIX gerado pelo workflow e assinado pela própria Microsoft na publicação |
+| Releases do GitHub | `.exe` assinado no GitHub Actions |
+
+**Política de assinatura de código:** assinatura de código gratuita fornecida pela [SignPath.io](https://about.signpath.io), certificado emitido pela [SignPath Foundation](https://signpath.org).
+
+| Papel | Responsável |
+| :--- | :--- |
+| Autor, revisor e aprovador das assinaturas | [Amaro Netto (amaro-netto)](https://github.com/amaro-netto) |
+
+* Só são assinados binários gerados pelo workflow `validador-ra.yml` a partir do código deste repositório, em tags `validador-v*`.
+* O programa não coleta dados pessoais; veja a [política de privacidade](PRIVACIDADE.md).
 
 <p>&nbsp;</p>
 

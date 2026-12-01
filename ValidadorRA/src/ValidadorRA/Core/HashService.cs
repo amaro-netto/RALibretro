@@ -1,6 +1,6 @@
 /**
  * @project Validador RA (Validador de ROMs para RetroAchievements)
- * @module Core: geração de hash por arquivo (inclui .zip e cache)
+ * @module Core: geração de hash por arquivo (inclui .zip, .7z e cache)
  * @author amaro-netto / Amaro Amarante da Silva Netto
  * @company CTRL+3 · ctrl3.com.br (desenvolvedor da empresa)
  * @contact contato@amaronetto.com.br
@@ -12,13 +12,19 @@
  * remoção deste aviso de autoria do código-fonte (Lei 9.609/1998).
  */
 
-using System.IO.Compression;
+using SharpCompress.Archives;
+using SharpCompress.Common;
 
 namespace ValidadorRA.Core;
 
 public sealed class HashService
 {
-    private const long LimiteZip = 512L * 1024 * 1024;
+    /// <summary>Até este tamanho o conteúdo do .zip/.7z é lido na memória; acima, vai para uma pasta temporária.</summary>
+    private const long LimiteMemoria = 512L * 1024 * 1024;
+
+    private static readonly HashSet<string> Listas = new(StringComparer.OrdinalIgnoreCase) { ".m3u", ".cue", ".gdi", ".ccd" };
+    private static readonly HashSet<string> Compactados = new(StringComparer.OrdinalIgnoreCase) { ".zip", ".7z" };
+
     private readonly CacheStore _cache;
 
     public HashService(CacheStore cache) => _cache = cache;
@@ -58,57 +64,94 @@ public sealed class HashService
 
     private static ResultadoHash GerarSemCache(FileInfo info, int consoleId)
     {
-        string ext = info.Extension.ToLowerInvariant();
-
-        if (ext == ".7z")
-            return Falha("Arquivo .7z não suportado: extraia a ROM ou recompacte em .zip");
-
-        // Arcade e Zeebo usam o .zip inteiro (o hash vem do nome do arquivo).
-        if (ext == ".zip" && consoleId != Consoles.Arcade && consoleId != Consoles.Zeebo)
-            return GerarDeZip(info, consoleId);
+        // Arcade e Zeebo usam o arquivo compactado inteiro (o hash vem do nome do arquivo).
+        if (Compactados.Contains(info.Extension) && consoleId != Consoles.Arcade && consoleId != Consoles.Zeebo)
+            return GerarDeCompactado(info, consoleId);
 
         return NativeHasher.HashArquivo(consoleId, info.FullName);
     }
 
-    private static ResultadoHash GerarDeZip(FileInfo info, int consoleId)
+    /// <summary>.zip e .7z: escolhe a ROM de dentro e gera o hash dela.</summary>
+    private static ResultadoHash GerarDeCompactado(FileInfo info, int consoleId)
     {
-        using var zip = ZipFile.OpenRead(info.FullName);
-        var entradas = zip.Entries.Where(e => !string.IsNullOrEmpty(e.Name)).ToList();
-        if (entradas.Count == 0)
-            return Falha("Arquivo .zip vazio");
-
-        // Prioriza a primeira entrada com extensão de ROM conhecida.
-        var entrada = entradas.FirstOrDefault(e => Consoles.Extensoes.Contains(Path.GetExtension(e.Name))
-                                                 && !e.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                      ?? entradas[0];
-
-        if (entrada.Length > LimiteZip)
-            return Falha("Conteúdo do .zip grande demais (acima de 512 MB): extraia antes");
-
-        var dados = new byte[entrada.Length];
-        using (var s = entrada.Open())
+        ResultadoHash r;
+        IArchive pacote;
+        try
         {
-            int lido = 0;
-            while (lido < dados.Length)
-            {
-                int n = s.Read(dados, lido, dados.Length - lido);
-                if (n <= 0)
-                    break;
-                lido += n;
-            }
-            if (lido != dados.Length)
-                return Falha("Falha ao ler o conteúdo do .zip");
+            pacote = ArchiveFactory.Open(info.FullName);
+        }
+        catch (Exception ex)
+        {
+            return Falha($"Arquivo {info.Extension} corrompido ou num formato não suportado ({ex.Message})");
         }
 
-        var r = NativeHasher.HashMemoria(consoleId, entrada.Name, dados);
+        using (pacote)
+        {
+            var entradas = pacote.Entries.Where(e => !e.IsDirectory && !string.IsNullOrEmpty(e.Key)).ToList();
+            if (entradas.Count == 0)
+                return Falha($"Arquivo {info.Extension} vazio");
+
+            var principal = EscolherEntrada(entradas);
+            string nome = Path.GetFileName(principal.Key!.Replace('\\', '/'));
+
+            // .cue/.gdi/.m3u apontam para outros arquivos; discos grandes não cabem na memória
+            bool extrair = Listas.Contains(Path.GetExtension(nome)) || principal.Size > LimiteMemoria;
+            try
+            {
+                r = extrair ? GerarExtraindo(pacote, principal, consoleId) : GerarNaMemoria(principal, nome, consoleId);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return Falha($"Não foi possível ler o {info.Extension} (corrompido ou protegido por senha): {ex.Message}");
+            }
+        }
+
         if (!r.Ok && consoleId == Consoles.Automatico)
         {
-            // Sem console definido: tenta também o .zip inteiro (caso seja arcade).
+            // Sem console definido: tenta também o arquivo inteiro (caso seja arcade).
             var arcade = NativeHasher.HashArquivo(Consoles.Arcade, info.FullName);
             if (arcade.Ok)
                 return arcade;
         }
         return r;
+    }
+
+    private static IArchiveEntry EscolherEntrada(List<IArchiveEntry> entradas)
+    {
+        string Ext(IArchiveEntry e) => Path.GetExtension(e.Key ?? "");
+        return entradas.FirstOrDefault(e => Ext(e).Equals(".m3u", StringComparison.OrdinalIgnoreCase))
+               ?? entradas.FirstOrDefault(e => Listas.Contains(Ext(e)))
+               ?? entradas.FirstOrDefault(e => Consoles.Extensoes.Contains(Ext(e)) && !Compactados.Contains(Ext(e)))
+               ?? entradas[0];
+    }
+
+    private static ResultadoHash GerarNaMemoria(IArchiveEntry entrada, string nome, int consoleId)
+    {
+        using var origem = entrada.OpenEntryStream();
+        using var ms = new MemoryStream(entrada.Size > 0 ? (int)entrada.Size : 0);
+        origem.CopyTo(ms);
+        return NativeHasher.HashMemoria(consoleId, nome, ms.ToArray());
+    }
+
+    /// <summary>Extrai tudo numa pasta temporária (necessário para .cue + .bin) e apaga no final.</summary>
+    private static ResultadoHash GerarExtraindo(IArchive pacote, IArchiveEntry principal, int consoleId)
+    {
+        string pasta = Path.Combine(Path.GetTempPath(), "ValidadorRA", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(pasta);
+        try
+        {
+            // a biblioteca recusa entradas que tentem sair da pasta de destino
+            pacote.WriteToDirectory(pasta, new ExtractionOptions { ExtractFullPath = true, Overwrite = true });
+            string alvo = Path.GetFullPath(Path.Combine(pasta, principal.Key!.Replace('\\', '/')));
+            if (!alvo.StartsWith(Path.GetFullPath(pasta), StringComparison.OrdinalIgnoreCase) || !File.Exists(alvo))
+                return Falha("Não foi possível extrair o conteúdo do arquivo compactado");
+            return NativeHasher.HashArquivo(consoleId, alvo);
+        }
+        finally
+        {
+            try { Directory.Delete(pasta, true); }
+            catch { /* o Windows limpa a pasta temporária depois */ }
+        }
     }
 
     private static ResultadoHash Falha(string msg) => new(Array.Empty<HashGerado>(), msg);

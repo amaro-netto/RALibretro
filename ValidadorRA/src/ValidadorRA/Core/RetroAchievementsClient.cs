@@ -20,6 +20,9 @@ namespace ValidadorRA.Core;
 
 public sealed record ConsultaRa(bool Ok, int GameId, string Titulo, string Erro);
 
+/// <summary>Dados do jogo para a tabela: título, conquistas oficiais e ícone (/Images/xxxxx.png).</summary>
+public sealed record InfoJogoRa(string Titulo, int Conquistas, string Icone);
+
 /// <summary>Jogo do catálogo do RetroAchievements (API_GetGameList).</summary>
 public sealed class JogoRa
 {
@@ -117,20 +120,31 @@ public sealed class RetroAchievementsClient : IDisposable
         return new ConsultaRa(false, 0, "", "Erro de conexão: " + ultimoErro);
     }
 
-    /// <summary>Título do jogo pela Web API oficial (exige a chave da Web API da conta RA).</summary>
-    public async Task<string> ConsultarTituloAsync(int gameId, string chaveApi, CancellationToken ct)
+    /// <summary>Título, número de conquistas e ícone pela Web API oficial (exige a chave da Web API da conta RA).</summary>
+    public async Task<InfoJogoRa?> ConsultarJogoAsync(int gameId, string chaveApi, CancellationToken ct)
     {
         if (gameId <= 0 || string.IsNullOrWhiteSpace(chaveApi))
-            return "";
+            return null;
 
         try
         {
-            string url = $"{Base}/API/API_GetGame.php?i={gameId}&y={Uri.EscapeDataString(chaveApi)}";
+            string url = $"{Base}/API/API_GetGameExtended.php?i={gameId}&f=3&y={Uri.EscapeDataString(chaveApi)}";
             using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
-                return "";
+                return null;
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            return doc.RootElement.TryGetProperty("Title", out var t) ? t.GetString() ?? "" : "";
+            var raiz = doc.RootElement;
+            if (raiz.ValueKind != JsonValueKind.Object)
+                return null;
+
+            string titulo = Texto(raiz, "Title");
+            string icone = Texto(raiz, "ImageIcon");
+            int conquistas = -1;
+            if (Propriedade(raiz, "NumAchievements") is { ValueKind: JsonValueKind.Number } n)
+                conquistas = n.GetInt32();
+            else if (Propriedade(raiz, "Achievements") is { ValueKind: JsonValueKind.Object } lista)
+                conquistas = lista.EnumerateObject().Count();
+            return new InfoJogoRa(titulo, conquistas, IconeValido(icone) ? icone : "");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -138,9 +152,50 @@ public sealed class RetroAchievementsClient : IDisposable
         }
         catch
         {
-            return "";
+            return null;
         }
     }
+
+    /// <summary>Endereço das imagens (media.retroachievements.org no site oficial).</summary>
+    private string BaseMidia => Base == "https://retroachievements.org" ? "https://media.retroachievements.org" : Base;
+
+    /// <summary>Só aceita caminhos simples do RA, como /Images/012345.png.</summary>
+    public static bool IconeValido(string icone) =>
+        System.Text.RegularExpressions.Regex.IsMatch(icone ?? "", @"^/Images/[A-Za-z0-9_\-]{1,64}\.(png|jpg|jpeg|gif)$");
+
+    /// <summary>Baixa o ícone do jogo (bytes da imagem) ou null.</summary>
+    public async Task<byte[]?> BaixarIconeAsync(string icone, CancellationToken ct)
+    {
+        if (!IconeValido(icone))
+            return null;
+        try
+        {
+            using var resp = await _http.GetAsync(BaseMidia + icone, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+            var bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return bytes.Length is > 0 and < 2_000_000 ? bytes : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static JsonElement? Propriedade(JsonElement obj, string nome)
+    {
+        foreach (var p in obj.EnumerateObject())
+            if (string.Equals(p.Name, nome, StringComparison.OrdinalIgnoreCase))
+                return p.Value;
+        return null;
+    }
+
+    private static string Texto(JsonElement obj, string nome) =>
+        Propriedade(obj, nome) is { ValueKind: JsonValueKind.String } v ? v.GetString() ?? "" : "";
 
     private static readonly JsonSerializerOptions JsonApi = new() { PropertyNameCaseInsensitive = true };
 

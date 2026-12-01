@@ -47,12 +47,13 @@ public sealed class AboutForm : Form
 
         var creditos = Theme.Rotulo(
             "Créditos: hashes gerados com o rcheevos (RetroAchievements, licença MIT). Leitura de CHD com o libchdr e " +
-            "código do RALibretro / RAHasher (GPL-3.0). RetroAchievements é marca dos seus respectivos donos; este " +
+            "código do RALibretro / RAHasher (GPL-3.0). Arquivos .7z com o SharpCompress (MIT); banco local SQLite. " +
+            "Ícones e dados dos jogos: RetroAchievements.org. RetroAchievements é marca dos seus respectivos donos; este " +
             "programa não é oficial do RetroAchievements.\n\n" +
             "Licença: software livre sob a GNU GPL v3. Você pode usar, estudar, modificar e redistribuir, mantendo a " +
             "mesma licença e os avisos de autoria (Lei 9.609/1998).\n\n" +
             "Privacidade: o programa só envia à internet o hash MD5 de cada ROM (e, se configurada, a sua chave da Web API) " +
-            "para o site retroachievements.org. Nenhum arquivo é enviado.",
+            "para o site retroachievements.org. Nenhum arquivo é enviado e não há rastreamento de uso.",
             8.5f, FontStyle.Regular, Theme.Cinza);
         creditos.MaximumSize = new Size(520, 0);
         creditos.Margin = new Padding(0, 14, 0, 14);

@@ -26,6 +26,11 @@ public sealed class Validador
     /// <summary>Disparado (em thread de trabalho) quando um item termina.</summary>
     public event Action<RomResult>? Concluido;
 
+    /// <summary>
+    /// Consulta opcional ao catálogo local da Biblioteca (título, conquistas e ícone sem ir à internet).
+    /// </summary>
+    public Func<int, InfoJogoRa?>? CatalogoLocal { get; set; }
+
     public Validador(HashService hasher, RetroAchievementsClient ra, CacheStore cache)
     {
         _hasher = hasher;
@@ -151,12 +156,22 @@ public sealed class Validador
         foreach (var h in hashes)
         {
             int gameId;
-            string titulo;
+            InfoJogoRa? info;
 
             if (_cache.TentarConsulta(h.Hash, out var emCache))
             {
                 gameId = emCache.GameId;
-                titulo = emCache.Titulo;
+                info = new InfoJogoRa(emCache.Titulo, emCache.Conquistas, emCache.Icone);
+                // cache de versões antigas não tinha conquistas/ícone: completa uma vez
+                if (gameId > 0 && emCache.Conquistas < 0)
+                {
+                    var novo = await ObterInfoAsync(gameId, chaveApi, ct).ConfigureAwait(false);
+                    if (novo != null)
+                    {
+                        info = novo;
+                        _cache.GuardarConsulta(h.Hash, gameId, novo);
+                    }
+                }
             }
             else
             {
@@ -167,8 +182,8 @@ public sealed class Validador
                     continue;
                 }
                 gameId = c.GameId;
-                titulo = gameId > 0 ? await _ra.ConsultarTituloAsync(gameId, chaveApi, ct).ConfigureAwait(false) : "";
-                _cache.GuardarConsulta(h.Hash, gameId, titulo);
+                info = gameId > 0 ? await ObterInfoAsync(gameId, chaveApi, ct).ConfigureAwait(false) : null;
+                _cache.GuardarConsulta(h.Hash, gameId, info);
             }
 
             algumaResposta = true;
@@ -176,7 +191,9 @@ public sealed class Validador
             {
                 r.Status = StatusRom.Compativel;
                 r.GameId = gameId;
-                r.Titulo = titulo;
+                r.Titulo = info?.Titulo ?? "";
+                r.Conquistas = info?.Conquistas ?? -1;
+                r.Icone = info?.Icone ?? "";
                 r.Hash = h.Hash;
                 if (h.ConsoleId > 0)
                     r.ConsoleId = h.ConsoleId;
@@ -196,6 +213,22 @@ public sealed class Validador
             r.Detalhe = erroRede;
         }
         Finalizar(r);
+    }
+
+    /// <summary>Catálogo local primeiro; sem ele, a Web API (se houver chave).</summary>
+    private async Task<InfoJogoRa?> ObterInfoAsync(int gameId, string chaveApi, CancellationToken ct)
+    {
+        try
+        {
+            var local = CatalogoLocal?.Invoke(gameId);
+            if (local != null)
+                return local;
+        }
+        catch
+        {
+            // catálogo é opcional
+        }
+        return await _ra.ConsultarJogoAsync(gameId, chaveApi, ct).ConfigureAwait(false);
     }
 
     private void Finalizar(RomResult r)

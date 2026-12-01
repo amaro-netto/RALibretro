@@ -233,6 +233,22 @@ public sealed class BibliotecaService
         return lista;
     }
 
+    /// <summary>Arquivos aceitos de cada jogo com hash errado (para os relatórios). Jogos sem resposta ficam de fora.</summary>
+    public async Task<Dictionary<int, List<HashRa>>> HashesAceitosDosErradosAsync(IEnumerable<ArquivoRegistro> itens, string chaveApi,
+        IProgress<ProgressoBiblioteca>? progresso, CancellationToken ct)
+    {
+        var jogos = itens.Where(i => i.Situacao == Situacao.HashErrado && i.SugestaoGameId > 0).Select(i => i.SugestaoGameId).Distinct().ToList();
+        var aceitos = new Dictionary<int, List<HashRa>>();
+        for (int i = 0; i < jogos.Count; i++)
+        {
+            progresso?.Report(new ProgressoBiblioteca("Buscando os arquivos aceitos", i + 1, jogos.Count, ""));
+            try { aceitos[jogos[i]] = await HashesAceitosAsync(jogos[i], chaveApi, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* segue sem a lista deste jogo */ }
+        }
+        return aceitos;
+    }
+
     public static string TituloDe(ArquivoRegistro a) =>
         !string.IsNullOrEmpty(a.Titulo) ? a.Titulo : !string.IsNullOrEmpty(a.SugestaoTitulo) ? a.SugestaoTitulo : a.Arquivo;
 

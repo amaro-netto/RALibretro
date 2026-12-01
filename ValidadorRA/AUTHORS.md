@@ -22,5 +22,9 @@ remoção dos avisos de autoria do código-fonte (Lei 9.609/1998).
 | rcheevos (`src/rcheevos`) | RetroAchievements | MIT |
 | libchdr (`src/libchdr`) | Romain Tisserand e colaboradores | BSD-3-Clause |
 | miniz, LZMA SDK, zstd (dependências do libchdr) | respectivos autores | MIT / domínio público / BSD |
+| SharpCompress (leitura de `.7z`) | Adam Hathcock e colaboradores | MIT |
+| Microsoft.Data.Sqlite / SQLite | .NET Foundation / D. Richard Hipp | MIT / domínio público |
+| Ícones e dados dos jogos | RetroAchievements.org | conforme os termos do site |
+| Assinatura de código | SignPath.io / SignPath Foundation | serviço gratuito para software livre |
 
 O Validador RA é distribuído sob a **GNU GPL v3** (arquivo `COPYING` na raiz do repositório).

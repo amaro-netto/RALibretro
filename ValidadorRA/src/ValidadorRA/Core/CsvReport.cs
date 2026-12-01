@@ -20,7 +20,7 @@ namespace ValidadorRA.Core;
 public static class CsvReport
 {
     // As 4 primeiras colunas seguem o formato do ValidadorRA.ps1, então os CSVs antigos continuam válidos.
-    private static readonly string[] Cabecalho = { "Status", "Arquivo", "GameID", "Hash", "Console", "Titulo", "Caminho" };
+    private static readonly string[] Cabecalho = { "Status", "Arquivo", "GameID", "Hash", "Console", "Titulo", "Caminho", "Conquistas" };
 
     public static void Exportar(string destino, IEnumerable<RomResult> itens)
     {
@@ -37,6 +37,7 @@ public static class CsvReport
                 Consoles.NomeCurto(r.ConsoleId),
                 r.Titulo,
                 r.Caminho,
+                r.Conquistas >= 0 ? r.Conquistas.ToString(CultureInfo.InvariantCulture) : "",
             };
             sb.AppendLine(string.Join(';', campos.Select(Escapar)));
         }
@@ -53,7 +54,7 @@ public static class CsvReport
         char delim = linhas[0].Count(c => c == ';') >= linhas[0].Count(c => c == ',') ? ';' : ',';
         var primeira = Separar(linhas[0], delim);
 
-        int iStatus = 0, iArquivo = 1, iGameId = 2, iHash = 3, iConsole = -1, iTitulo = -1, iCaminho = -1;
+        int iStatus = 0, iArquivo = 1, iGameId = 2, iHash = 3, iConsole = -1, iTitulo = -1, iCaminho = -1, iConquistas = -1;
         int inicio = 0;
         var normalizados = primeira.Select(Normalizar).ToList();
         if (normalizados.Contains("hash") || normalizados.Contains("arquivo"))
@@ -66,6 +67,7 @@ public static class CsvReport
             iConsole = normalizados.IndexOf("console");
             iTitulo = normalizados.IndexOf("titulo");
             iCaminho = normalizados.IndexOf("caminho");
+            iConquistas = normalizados.IndexOf("conquistas");
         }
         if (iHash < 0)
             return lista;
@@ -85,6 +87,8 @@ public static class CsvReport
                 Caminho = Campo(iCaminho),
                 ConsoleId = Consoles.Lista.FirstOrDefault(x => x.Id > 0 && x.Sigla.Equals(Campo(iConsole), StringComparison.OrdinalIgnoreCase))?.Id ?? 0,
             };
+            if (int.TryParse(Campo(iConquistas), out var conq))
+                r.Conquistas = conq;
             if (int.TryParse(Campo(iGameId), out var id))
                 r.GameId = id;
             if (r.TemHashValido)
