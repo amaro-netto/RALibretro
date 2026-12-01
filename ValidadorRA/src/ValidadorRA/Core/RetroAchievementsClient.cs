@@ -20,6 +20,32 @@ namespace ValidadorRA.Core;
 
 public sealed record ConsultaRa(bool Ok, int GameId, string Titulo, string Erro);
 
+/// <summary>Jogo do catálogo do RetroAchievements (API_GetGameList).</summary>
+public sealed class JogoRa
+{
+    public int Id { get; set; }
+    public string Title { get; set; } = "";
+    public int ConsoleId { get; set; }
+    public string ConsoleName { get; set; } = "";
+    public string ImageIcon { get; set; } = "";
+    public int NumAchievements { get; set; }
+    public int Points { get; set; }
+    public List<string> Hashes { get; set; } = new();
+}
+
+/// <summary>Arquivo aceito para um jogo (API_GetGameHashes).</summary>
+public sealed class HashRa
+{
+    public string Md5 { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<string> Labels { get; set; } = new();
+}
+
+public sealed class RaApiException : Exception
+{
+    public RaApiException(string msg) : base(msg) { }
+}
+
 public sealed class RetroAchievementsClient : IDisposable
 {
     private readonly string Base;
@@ -36,7 +62,8 @@ public sealed class RetroAchievementsClient : IDisposable
             AutomaticDecompression = DecompressionMethods.All,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         };
-        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        // tempo limite por requisição (o catálogo de alguns consoles é grande)
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(3) };
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("ValidadorRA", versao));
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("(+https://github.com/amaro-netto/RALibretro)"));
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -52,7 +79,9 @@ public sealed class RetroAchievementsClient : IDisposable
         {
             try
             {
-                using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
+                using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limite.CancelAfter(TimeSpan.FromSeconds(15));
+                using var resp = await _http.GetAsync(url, limite.Token).ConfigureAwait(false);
                 if (resp.StatusCode == HttpStatusCode.TooManyRequests || (int)resp.StatusCode >= 500)
                 {
                     ultimoErro = $"HTTP {(int)resp.StatusCode}";
@@ -60,7 +89,7 @@ public sealed class RetroAchievementsClient : IDisposable
                     continue;
                 }
 
-                string corpo = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string corpo = await resp.Content.ReadAsStringAsync(limite.Token).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(corpo);
                 var raiz = doc.RootElement;
                 if (raiz.TryGetProperty("Success", out var sucesso) && sucesso.ValueKind is JsonValueKind.True or JsonValueKind.False)
@@ -111,6 +140,79 @@ public sealed class RetroAchievementsClient : IDisposable
         {
             return "";
         }
+    }
+
+    private static readonly JsonSerializerOptions JsonApi = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>Todos os jogos de um console, com os hashes aceitos (h=1). Resposta grande: guardar em cache.</summary>
+    public async Task<List<JogoRa>> BaixarListaDeJogosAsync(int consoleId, string chaveApi, CancellationToken ct)
+    {
+        string url = $"{Base}/API/API_GetGameList.php?i={consoleId}&h=1&f=0&y={Uri.EscapeDataString(chaveApi)}";
+        string json = await ObterComTentativasAsync(url, ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            throw new RaApiException(MensagemDeErro(doc.RootElement) ?? "Resposta inesperada da lista de jogos");
+        return JsonSerializer.Deserialize<List<JogoRa>>(json, JsonApi) ?? new List<JogoRa>();
+    }
+
+    /// <summary>Arquivos aceitos de um jogo: MD5, nome do arquivo (No-Intro/Redump) e rótulos.</summary>
+    public async Task<List<HashRa>> BaixarHashesDoJogoAsync(int gameId, string chaveApi, CancellationToken ct)
+    {
+        string url = $"{Base}/API/API_GetGameHashes.php?i={gameId}&y={Uri.EscapeDataString(chaveApi)}";
+        string json = await ObterComTentativasAsync(url, ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(json);
+        var raiz = doc.RootElement;
+        if (raiz.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in raiz.EnumerateObject())
+                if (p.Name.Equals("Results", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Array)
+                    return JsonSerializer.Deserialize<List<HashRa>>(p.Value.GetRawText(), JsonApi) ?? new List<HashRa>();
+        }
+        throw new RaApiException(MensagemDeErro(raiz) ?? "Resposta inesperada da lista de hashes");
+    }
+
+    private async Task<string> ObterComTentativasAsync(string url, CancellationToken ct)
+    {
+        string ultimoErro = "";
+        for (int tentativa = 0; tentativa < 4; tentativa++)
+        {
+            try
+            {
+                using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests || (int)resp.StatusCode >= 500)
+                {
+                    ultimoErro = $"HTTP {(int)resp.StatusCode}";
+                    await Esperar(resp, tentativa, ct).ConfigureAwait(false);
+                    continue;
+                }
+                if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    throw new RaApiException("Chave da Web API recusada pelo RetroAchievements. Confira em Configurações.");
+                if (!resp.IsSuccessStatusCode)
+                    throw new RaApiException($"HTTP {(int)resp.StatusCode} do RetroAchievements");
+                return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                ultimoErro = ex is TaskCanceledException ? "Tempo de resposta esgotado" : ex.Message;
+                await Task.Delay(TimeSpan.FromSeconds(1 + tentativa), ct).ConfigureAwait(false);
+            }
+        }
+        throw new RaApiException("Erro de conexão: " + ultimoErro);
+    }
+
+    private static string? MensagemDeErro(JsonElement raiz)
+    {
+        if (raiz.ValueKind != JsonValueKind.Object)
+            return null;
+        foreach (var p in raiz.EnumerateObject())
+            if ((p.Name.Equals("Error", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("message", StringComparison.OrdinalIgnoreCase))
+                && p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString();
+        return null;
     }
 
     private static Task Esperar(HttpResponseMessage resp, int tentativa, CancellationToken ct)

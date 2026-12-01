@@ -122,10 +122,17 @@ ValidadorRA/
     │   ├── Validador.cs          # ⚙️ orquestra fila de hash + consultas paralelas
     │   ├── CsvReport.cs          # 🧾 exporta/importa CSV (compatível com o .ps1)
     │   ├── RomResult.cs          # 📄 modelo de resultado
-    │   └── AppData.cs            # 💾 configurações, cache e chave cifrada (DPAPI)
+    │   ├── AppData.cs            # 💾 configurações, cache e chave cifrada (DPAPI)
+    │   └── Biblioteca/
+    │       ├── BancoDados.cs     # 🗄️ SQLite local: catálogo, ROMs varridas e histórico
+    │       ├── PastasBatocera.cs # 🗂️ pasta do Batocera (nes, psx, ps2...) → console
+    │       ├── Classificador.cs  # 🏷️ correto, hash errado, sem conquistas, não existe
+    │       ├── BibliotecaService.cs # 🔁 varredura incremental e atualização do catálogo
+    │       └── RelatorioBiblioteca.cs # 🧾 relatório HTML e CSV
     └── UI/
         ├── Theme.cs              # 🎨 identidade visual CTRL+3
         ├── MainForm.cs           # 🖥️ janela principal
+        ├── BibliotecaForm.cs     # 📚 biblioteca do Batocera
         ├── SettingsForm.cs       # ⚙️ configurações
         └── AboutForm.cs          # 👤 sobre, autoria e licença
 .github/workflows/validador-ra.yml # 🤖 build do .exe e Release por tag
@@ -181,6 +188,23 @@ sequenceDiagram
 * Botão direito: consultar novamente só os itens selecionados.
 * Cache de hashes e de consultas entre execuções.
 
+### **4. 📚 Biblioteca (Batocera)**
+* Botão **Biblioteca (Batocera)** na janela principal. Aponte para `\\BATOCERA\share\roms` (padrão) ou para qualquer pasta com a mesma estrutura.
+* Varre todas as subpastas e descobre o console pelo nome da pasta do Batocera (`nes`, `snes`, `psx`, `ps2`, `gamecube`, `dreamcast`...). Pastas desconhecidas usam a detecção automática.
+* Guarda tudo num banco pequeno (`biblioteca.db`). Na próxima varredura, só calcula o hash de arquivos novos ou alterados, o que deixa a rede do Batocera rápida de novo.
+* Baixa o catálogo do RetroAchievements de cada console (todos os jogos, hashes aceitos e número de conquistas) e atualiza a cada 7 dias, ou na hora pelo botão **Atualizar catálogo agora**.
+* Cada ROM recebe uma situação:
+
+| Situação | Significado |
+| :--- | :--- |
+| **CORRETO** | O hash bate e o jogo tem conquistas |
+| **HASH ERRADO** | O jogo tem conquistas (achado pelo nome do arquivo), mas o seu dump não é aceito. O painel mostra os arquivos e MD5 corretos |
+| **SEM CONQUISTAS** | O jogo existe no RA, mas ainda não tem conquistas |
+| **NÃO EXISTE NO RA** | Nenhum jogo com esse hash ou nome no console |
+
+* **Mudanças recentes:** mostra o que mudou desde a última varredura (ROM nova, removida, jogo que ganhou conquistas, dump corrigido).
+* Relatório em **HTML** (página única, abre em qualquer navegador) e **CSV**, com os hashes aceitos para cada ROM errada.
+
 <p>&nbsp;</p>
 
 ## 📡 **Integração com o RetroAchievements**
@@ -189,12 +213,14 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | Identificação do jogo | `GET /dorequest.php?r=gameid&m=<md5>` | Descobre o Game ID do hash (sem login) |
 | Dados do jogo | `GET /API/API_GetGame.php?i=<id>&y=<chave>` | Título do jogo (opcional) |
+| Catálogo do console | `GET /API/API_GetGameList.php?i=<console>&h=1&f=0&y=<chave>` | Biblioteca: todos os jogos, hashes e conquistas (guardado por 7 dias) |
+| Arquivos aceitos | `GET /API/API_GetGameHashes.php?i=<id>&y=<chave>` | Biblioteca: nome e MD5 dos dumps aceitos (guardado por 30 dias) |
 | Página do jogo | `https://retroachievements.org/game/<id>` | Botão "Abrir página do jogo" |
 
 ### **Requisitos**
 
 * Internet com HTTPS para `retroachievements.org` (o proxy do sistema é respeitado).
-* Opcional: a **chave da Web API** da sua conta (retroachievements.org > Configurações), para mostrar títulos.
+* Opcional na verificação comum, **obrigatória na Biblioteca**: a **chave da Web API** da sua conta (retroachievements.org > Configurações).
 
 <p>&nbsp;</p>
 
@@ -258,6 +284,7 @@ Crie um arquivo vazio `portable.txt` ao lado do `ValidadorRA.exe`: configuraçõ
 | Chave da Web API | Guardada cifrada com DPAPI (só o seu usuário do Windows consegue ler) |
 | Conexão | HTTPS, identificação `ValidadorRA/<versão>` no User-Agent |
 | Erros | Registrados localmente em `erros.log` na pasta de dados |
+| Biblioteca | `biblioteca.db` (SQLite) fica só no seu computador, na pasta de dados; o Batocera só é lido |
 
 <p>&nbsp;</p>
 
@@ -271,6 +298,9 @@ Crie um arquivo vazio `portable.txt` ao lado do `ValidadorRA.exe`: configuraçõ
 | "Formato não reconhecido" | Console errado ou extensão não suportada | Use "Detectar automaticamente" ou escolha o console certo |
 | `.chd` com acento no caminho falha | libchdr só abre caminhos ANSI | Renomeie a pasta sem acentos (o app tenta o nome curto 8.3 antes) |
 | `.7z` dá erro | Formato não suportado pelo hash | Extraia ou recompacte em `.zip` |
+| `\\BATOCERA` não abre | Batocera desligado, rede diferente ou nome não resolvido | Use o IP: `\\192.168.x.x\share\roms` (o IP aparece em Menu > Configurações de rede no Batocera) |
+| Tudo "SEM CATÁLOGO" na Biblioteca | Chave da Web API ausente ou recusada | Configure a chave em Configurações e clique em "Atualizar catálogo agora" |
+| ROM "HASH ERRADO" sem arquivos aceitos listados | Lista de dumps ainda não baixada | Selecione a linha com internet: o painel busca os arquivos aceitos |
 
 <p>&nbsp;</p>
 

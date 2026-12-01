@@ -50,6 +50,12 @@ public sealed class Settings
     public int ConsultasSimultaneas { get; set; } = 3;
     public string UltimaPasta { get; set; } = "";
 
+    /// <summary>Pasta raiz da biblioteca (ex.: \\BATOCERA\share\roms).</summary>
+    public string BibliotecaRaiz { get; set; } = "";
+
+    /// <summary>De quantos em quantos dias o catálogo de cada console é baixado de novo.</summary>
+    public int CatalogoDias { get; set; } = 7;
+
     /// <summary>Chave da Web API do RetroAchievements, cifrada com DPAPI do usuário do Windows.</summary>
     public string ChaveApiCifrada { get; set; } = "";
 

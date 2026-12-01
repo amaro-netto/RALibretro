@@ -23,6 +23,7 @@ public sealed class MainForm : Form
     private readonly Settings _cfg;
     private readonly CacheStore _cache;
     private readonly RetroAchievementsClient _ra;
+    private readonly HashService _hasher;
     private readonly Validador _validador;
 
     private readonly List<RomResult> _itens = new();
@@ -65,7 +66,8 @@ public sealed class MainForm : Form
         // VALIDADORRA_API_BASE permite apontar para um servidor de testes; o padrão é o site oficial.
         string? apiBase = Environment.GetEnvironmentVariable("VALIDADORRA_API_BASE");
         _ra = string.IsNullOrWhiteSpace(apiBase) ? new RetroAchievementsClient(Versao) : new RetroAchievementsClient(Versao, apiBase);
-        _validador = new Validador(new HashService(cache), _ra, cache);
+        _hasher = new HashService(cache);
+        _validador = new Validador(_hasher, _ra, cache);
         _validador.Atualizado += r => NaUi(() => AtualizarLinha(r));
         _validador.Concluido += _ => NaUi(ItemConcluido);
 
@@ -150,11 +152,14 @@ public sealed class MainForm : Form
         titulos.Controls.Add(sub);
 
         var direita = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+        var btnBiblioteca = Theme.Botao("Biblioteca (Batocera)", primario: true);
+        btnBiblioteca.Click += (_, _) => { using var f = new BibliotecaForm(_cfg, _hasher, _ra, Versao); f.ShowDialog(this); };
         var btnConfig = Theme.Botao("Configurações");
         btnConfig.Click += (_, _) => AbrirConfiguracoes();
         var btnSobre = Theme.Botao("Sobre");
         btnSobre.Margin = Padding.Empty;
         btnSobre.Click += (_, _) => { using var f = new AboutForm(Versao); f.ShowDialog(this); };
+        direita.Controls.Add(btnBiblioteca);
         direita.Controls.Add(btnConfig);
         direita.Controls.Add(btnSobre);
 
