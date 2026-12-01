@@ -1,0 +1,111 @@
+# -----------------------------------------------------------------------------
+# @project Validador RA (Validador de ROMs para RetroAchievements)
+# @module CI: compila rahash.dll (MinGW) e publica o ValidadorRA.exe (arquivo único)
+# @author amaro-netto / Amaro Amarante da Silva Netto
+# @company CTRL+3 · ctrl3.com.br (desenvolvedor da empresa)
+# @contact contato@amaronetto.com.br
+# @date 01/12/2026
+# Ficam resguardados os direitos morais do autor original, sendo vedada a
+# remoção deste aviso de autoria do código-fonte (Lei 9.609/1998).
+# -----------------------------------------------------------------------------
+#
+# - Em todo push/PR que mexe no ValidadorRA: gera o .exe como artefato do workflow.
+# - Ao criar uma tag "validador-v*" (ex.: validador-v1.0.0): publica uma Release com o .exe.
+
+name: Validador RA
+
+on:
+  push:
+    branches: [master, develop]
+    paths:
+      - "ValidadorRA/**"
+      - ".github/workflows/validador-ra.yml"
+    tags:
+      - "validador-v*"
+  pull_request:
+    paths:
+      - "ValidadorRA/**"
+      - ".github/workflows/validador-ra.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rahash-dll:
+    name: rahash.dll (MinGW x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Submódulos necessários (rcheevos, libchdr)
+        run: git submodule update --init --depth 1 src/rcheevos src/libchdr
+
+      - name: Instalar MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      - name: Compilar rahash.dll
+        run: make -C ValidadorRA/native TARGET=win64 -j"$(nproc)"
+
+      - name: Testar a biblioteca no Linux (mesmo código)
+        run: make -C ValidadorRA/native -j"$(nproc)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rahash-dll
+          path: ValidadorRA/native/build/win64/rahash.dll
+          if-no-files-found: error
+
+  app:
+    name: ValidadorRA.exe
+    needs: rahash-dll
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rahash-dll
+          path: ValidadorRA/native/build/win64
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Versão a partir da tag
+        id: versao
+        shell: pwsh
+        run: |
+          $v = "1.0.0"
+          if ("${{ github.ref }}" -like "refs/tags/validador-v*") { $v = "${{ github.ref_name }}".Substring(11) }
+          "valor=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publicar .exe único (win-x64, self-contained)
+        run: >
+          dotnet publish ValidadorRA/src/ValidadorRA/ValidadorRA.csproj
+          -c Release -o publish
+          -p:Version=${{ steps.versao.outputs.valor }}
+
+      - name: Conferir o executável
+        shell: pwsh
+        run: |
+          $exe = Get-Item publish/ValidadorRA.exe
+          "{0:N1} MB" -f ($exe.Length / 1MB)
+          if ($exe.Length -lt 10MB) { throw "Executável pequeno demais: a publicação falhou." }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ValidadorRA-win-x64
+          path: publish/ValidadorRA.exe
+          if-no-files-found: error
+
+      - name: Criar Release
+        if: startsWith(github.ref, 'refs/tags/validador-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Validador RA ${{ steps.versao.outputs.valor }}
+          files: publish/ValidadorRA.exe
+          body: |
+            Validador RA ${{ steps.versao.outputs.valor }} para Windows 10/11 (64 bits).
+            Baixe o `ValidadorRA.exe` e execute: não precisa instalar o .NET nem o RAHasher.
+            Desenvolvido por Amaro Netto · CTRL+3. Software livre sob GPL-3.0.

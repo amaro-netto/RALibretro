@@ -60,3 +60,9 @@ Argument|Description
 In order to run a game on startup, provide the core, system and game, e.g.:
 
 `RALibretro.exe --core picodrive_libretro --system 1 --game "C:\ROMS\GEN\Demons Of Asteborg Demo.gen"`
+
+## Validador RA (fork amaro-netto)
+
+Este fork inclui o **Validador RA**, um aplicativo para Windows que gera os hashes do RetroAchievements (rcheevos) e consulta em lote a compatibilidade de ROMs e ISOs, distribuído como um único `ValidadorRA.exe`. Código, instruções de build e créditos em [`ValidadorRA/README.md`](ValidadorRA/README.md).
+
+Validador RA: desenvolvido por Amaro Amarante da Silva Netto ([amaro-netto](https://github.com/amaro-netto)) · CTRL+3, sob a mesma licença GPL-3.0 do RALibretro.

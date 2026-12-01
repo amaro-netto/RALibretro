@@ -1,0 +1,6 @@
+# Validador RA: saídas de build (não versionar)
+native/build/
+build/
+src/ValidadorRA/bin/
+src/ValidadorRA/obj/
+publish/

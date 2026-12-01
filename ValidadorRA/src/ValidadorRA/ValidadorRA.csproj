@@ -1,0 +1,69 @@
+<!--
+  @project Validador RA (Validador de ROMs para RetroAchievements)
+  @module Projeto .NET 8 WinForms (publicação em um único .exe)
+  @author amaro-netto / Amaro Amarante da Silva Netto
+  @company CTRL+3 · ctrl3.com.br (desenvolvedor da empresa)
+  @contact contato@amaronetto.com.br
+  @date 01/12/2026
+  Distribuído sob a GNU GPL v3 (ver COPYING na raiz do repositório).
+  Ficam resguardados os direitos morais do autor original, sendo vedada a
+  remoção deste aviso de autoria do código-fonte (Lei 9.609/1998).
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>ValidadorRA</RootNamespace>
+    <AssemblyName>ValidadorRA</AssemblyName>
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <ApplicationDefaultFont>Segoe UI, 9pt</ApplicationDefaultFont>
+
+    <!-- Identificação e autoria -->
+    <Version>1.0.0</Version>
+    <Product>Validador RA</Product>
+    <Title>Validador RA - Validador de ROMs para RetroAchievements</Title>
+    <Description>Gera hashes RetroAchievements (rcheevos) e consulta a compatibilidade de ROMs e ISOs em lote.</Description>
+    <Authors>Amaro Amarante da Silva Netto (amaro-netto)</Authors>
+    <Company>CTRL+3 · ctrl3.com.br</Company>
+    <Copyright>© 2026 Amaro Netto · CTRL+3. GPL-3.0. Autoria protegida pela Lei 9.609/1998.</Copyright>
+    <RepositoryUrl>https://github.com/amaro-netto/RALibretro</RepositoryUrl>
+
+    <!-- Publicação: um único .exe para Windows x64, sem precisar instalar o .NET -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+    <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="assets\app.ico" LogicalName="ValidadorRA.app.ico" />
+    <EmbeddedResource Include="assets\logo-amaro.png" LogicalName="ValidadorRA.logo-amaro.png" />
+  </ItemGroup>
+
+  <!-- Biblioteca nativa de hash (gerada por ValidadorRA/native: make TARGET=win64) -->
+  <PropertyGroup>
+    <RahashDll>$(MSBuildThisFileDirectory)..\..\native\build\win64\rahash.dll</RahashDll>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(RahashDll)')">
+    <None Include="$(RahashDll)" Link="rahash.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="AvisarRahashAusente" BeforeTargets="Build" Condition="!Exists('$(RahashDll)')">
+    <Warning Text="rahash.dll nao encontrada em $(RahashDll). Compile antes com: make -C ValidadorRA/native TARGET=win64" />
+  </Target>
+
+</Project>
