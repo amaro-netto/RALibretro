@@ -387,7 +387,8 @@ O Validador RA leva o mesmo objetivo para um aplicativo de verdade: o hash vem d
 | :---: |
 | ![Janela principal do Validador RA](docs/img/validador-ra.png) |
 -->
-*Captura da janela principal: em breve.*
+<img width="1765" height="1153" alt="Captura de tela 2026-12-01 134357" src="https://github.com/user-attachments/assets/f4074883-cabd-44df-97fd-b659683d61bf" />
+
 
 <p>&nbsp;</p>
 
